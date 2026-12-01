@@ -301,6 +301,11 @@ func _test_day_night() -> void:
 		city.get_node("WorldEnv").environment.sky.sky_material is ProceduralSkyMaterial,
 		"day restores procedural sky"
 	)
+	check(
+		night_env.sky.process_mode == Sky.PROCESS_MODE_REALTIME
+			and night_env.sky.radiance_size == Sky.RADIANCE_SIZE_256,
+		"radiance cubemap uses the realtime fast filter"
+	)
 	var clouds := city.get_node_or_null("Clouds")
 	check(clouds != null and clouds.get_child_count() == city.CLOUD_COUNT,
 			"day cloud layer built (%d clouds)" % (clouds.get_child_count() if clouds else 0))

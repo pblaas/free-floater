@@ -1436,11 +1436,14 @@ func _build_light_rig() -> void:
 	env.glow_hdr_scale = 1.0
 	var night_mat := ShaderMaterial.new()
 	night_mat.shader = load("res://assets/shaders/night_sky.gdshader")
-	# The night shader is TIME-animated (twinkle + meteors), which makes the
-	# default AUTOMATIC mode re-render the radiance cubemap every frame for
-	# ambient + reflections. QUALITY renders it once per material change; the
-	# background still animates, only the dark blurred reflections stay static.
-	sky.process_mode = Sky.PROCESS_MODE_QUALITY
+	# The night shader reads TIME (twinkle + meteors), which marks the sky
+	# dirty every frame — the radiance cubemap is re-baked every frame no
+	# matter what. QUALITY would importance-sample all GGX layers on each of
+	# those bakes (measured ~0.4ms/frame slower than REALTIME, with an
+	# occasional multi-ms spike); REALTIME uses the fast filter instead.
+	# The fast filter requires a 256px cubemap, so pin it explicitly.
+	sky.process_mode = Sky.PROCESS_MODE_REALTIME
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
 	_sky = sky
 	_procedural_sky_mat = sky_mat
 	_night_sky_mat = night_mat
