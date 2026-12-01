@@ -97,7 +97,59 @@ func _test_city_generation() -> void:
 		if body != null and body.collision_layer == 2:
 			webbable += 1
 	check(webbable == city.building_count, "every building is webbable (layer 2)")
-	check(city.landmark_count == 4, "city has 4 landmark towers (%d)" % city.landmark_count)
+	check(city.landmark_count == 8, "city has 8 landmark towers (%d)" % city.landmark_count)
+	var shapes := {}
+	var landmark_colors := {}
+	for box in city._building_boxes:
+		shapes[box.get("shape", CityBuilderScript.SHAPE_BOX)] = true
+	for rec in city._facade_records:
+		if rec["landmark"]:
+			landmark_colors[rec["color"]] = true
+	check(shapes.size() >= 4, "city mixes building shapes (%d kinds)" % shapes.size())
+	check(
+		shapes.has(CityBuilderScript.SHAPE_ROUND) and shapes.has(CityBuilderScript.SHAPE_PODIUM)
+			and shapes.has(CityBuilderScript.SHAPE_LPLAN) and shapes.has(CityBuilderScript.SHAPE_TAPER),
+		"podium, L-plan, taper and round towers all spawn"
+	)
+	check(
+		landmark_colors.size() >= 4,
+		"large towers take varied colours (%d)" % landmark_colors.size()
+	)
+	var lm_overlaps := 0
+	for lm in city._building_boxes:
+		if lm.has("shape"):
+			continue
+		var lp: Vector3 = lm["pos"]
+		var lw: float = float(lm["w"]) * 0.5 + 0.2
+		var ld: float = float(lm["d"]) * 0.5 + 0.2
+		for other in city._building_boxes:
+			if not other.has("shape"):
+				continue
+			var bp: Vector3 = other["pos"]
+			if (
+				absf(lp.x - bp.x) < lw + float(other["w"]) * 0.5 + 0.2
+				and absf(lp.z - bp.z) < ld + float(other["d"]) * 0.5 + 0.2
+			):
+				lm_overlaps += 1
+	check(lm_overlaps == 0, "landmark towers clear their neighbours (%d overlaps)" % lm_overlaps)
+	var orbs := city.get_node_or_null("PowerUps")
+	check(
+		orbs != null and orbs.get_child_count() == city.POWERUP_COUNT + city.AIR_POWERUP_COUNT,
+		"powerups spawned (%d)" % (orbs.get_child_count() if orbs else 0)
+	)
+	var orb_kinds := {}
+	var styled := 0
+	if orbs != null:
+		for orb in orbs.get_children():
+			var kind := (orb as PowerUp).kind
+			orb_kinds[kind] = true
+			if PowerUp.COLORS.has(kind) and PowerUp.LABELS.has(kind) and PowerUp.SHORT_LABELS.has(kind):
+				styled += 1
+	check(styled == orbs.get_child_count(), "every orb has a colour and HUD labels")
+	check(
+		orb_kinds.size() == PowerUp.KINDS.size(),
+		"every powerup kind is in circulation (%d)" % orb_kinds.size()
+	)
 	var landmarks := 0
 	for building in city.get_node("Buildings").get_children():
 		if building.is_in_group("landmarks"):
@@ -160,6 +212,31 @@ func _test_web_rig_scene() -> void:
 	check(rig._track_index == 0, "playlist starts on first track")
 	check(rig._music != null and rig._music.stream != null, "background music loaded")
 	check(rig._music.stream.loop == false, "playlist tracks advance instead of looping")
+	rig._powerup_times[PowerUp.DASH] = 10.0
+	var speed_before := rig._velocity.length()
+	rig._update_air_dash(true)
+	check(rig._velocity.length() > speed_before, "air dash adds forward speed")
+	check(rig._dash_cooldown > 0.0, "air dash arms its cooldown")
+	var after_dash := rig._velocity
+	rig._update_air_dash(true)
+	check(rig._velocity == after_dash, "dash blocked while cooling down")
+	rig._powerup_times.erase(PowerUp.DASH)
+	rig._update_air_dash(true)
+	check(rig._velocity == after_dash, "dash needs the powerup to fire")
+	rig._dash_cooldown = 0.0
+	rig._velocity = Vector3.ZERO
+	var orbs := rig.get_tree().get_nodes_in_group("powerups")
+	check(orbs.size() > 0, "powerups present in the main scene (%d)" % orbs.size())
+	if not orbs.is_empty():
+		var orb := orbs[0] as PowerUp
+		orb.global_position = rig.camera.global_position + Vector3(10.0, 0.0, 0.0)
+		rig._powerup_times[PowerUp.MAGNET] = 10.0
+		var far_before := orb.global_position.distance_to(rig.camera.global_position)
+		rig._update_powerups(0.1)
+		var far_after := orb.global_position.distance_to(rig.camera.global_position)
+		check(far_after < far_before, "magnet pulls nearby orbs in (%.1fm -> %.1fm)" % [far_before, far_after])
+		check(far_after > WebRigScript.POWERUP_COLLECT_RADIUS, "magnet does not instantly collect")
+		rig._powerup_times.erase(PowerUp.MAGNET)
 	await _stop_rig_audio(rig)
 	rig_scene.queue_free()
 	await process_frame
@@ -193,6 +270,24 @@ func _test_scoring() -> void:
 		score._score == before_bonus + WebRigScript.CHAIN_BANK_BONUS * 3,
 		"bank bonus awarded for chain >= 3"
 	)
+	score._chain = 0
+	score._powerup_times[PowerUp.MULT] = 10.0
+	var plain := score._score
+	score._register_swing(10.0)
+	var boosted := score._score - plain
+	check(score._score_scale() == WebRigScript.SCORE_MULT_SCALE, "×2 powerup sets the score scale")
+	score._powerup_times.erase(PowerUp.MULT)
+	score._chain = 0
+	plain = score._score
+	score._register_swing(10.0)
+	var unboosted := score._score - plain
+	check(
+		absi(boosted - unboosted * WebRigScript.SCORE_MULT_SCALE) <= 1,
+		"×2 powerup doubles swing points (%d vs %d)" % [boosted, unboosted]
+	)
+	check(score._score_scale() == 1.0, "score scale returns to ×1 without the buff")
+	check(WebRigScript.MAGNET_RANGE > WebRigScript.POWERUP_COLLECT_RADIUS, "magnet reaches past collect radius")
+	check(WebRigScript.DASH_IMPULSE > 0.0, "air dash has an impulse")
 	score.free()
 
 
@@ -251,7 +346,7 @@ func _test_day_night() -> void:
 	var day_albedo := mat.albedo_texture
 	check(not mat.emission_enabled, "day facades do not emit")
 	check(mat.roughness_texture != null and mat.metallic_texture != null, "facades carry a glass spec map")
-	check(mat.normal_texture != null, "facades carry a window normal map")
+	check(not mat.normal_enabled, "facades skip the normal map to save per-fragment bandwidth")
 
 	city.set_night(true)
 	check(city.is_night, "set_night(true) flips state")

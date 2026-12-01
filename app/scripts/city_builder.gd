@@ -14,15 +14,15 @@ const GROUND_LAYER := 1
 const BUILDING_LAYER := 2
 const SWITCH_LAYER := 8
 
-const GRID_SIZE := 15
+const GRID_SIZE := 30
 const SPACING := 17.0
 const CITY_SEED := 20261110
 const GROUND_SIZE := 1200.0
 const MIN_ROOF_CLEARANCE := 2.5
-const FACADE_W := 512
-const FACADE_H := 1024
-const LANDMARK_FACADE_W := 256
-const LANDMARK_FACADE_H := 512
+const FACADE_W := 256
+const FACADE_H := 512
+const LANDMARK_FACADE_W := 128
+const LANDMARK_FACADE_H := 256
 const TILE_COLS := 6
 const TILE_ROWS := 4
 const TILE_W_METERS := 12.0
@@ -32,8 +32,13 @@ const WINDOW_H_FRAC := 0.72
 const TINT_SHADES := [0.85, 0.95, 1.0, 1.05]
 const SETBACK_TALL := 30.0
 const SETBACK_MID := 21.0
-const POWERUP_COUNT := 14
-const AIR_POWERUP_COUNT := 8
+const SHAPE_BOX := "box"
+const SHAPE_PODIUM := "podium"
+const SHAPE_LPLAN := "lplan"
+const SHAPE_TAPER := "taper"
+const SHAPE_ROUND := "round"
+const POWERUP_COUNT := 24
+const AIR_POWERUP_COUNT := 16
 const NIGHT_LIT_EXTRA := 0.08
 const NIGHT_SUN_ENERGY := 0.14
 const DAY_SUN_ENERGY := 1.1
@@ -42,7 +47,7 @@ const DAY_SUN_COLOR := Color(1.0, 0.95, 0.85)
 const DAY_AMBIENT_SKY := 0.7
 const NIGHT_AMBIENT_SKY := 0.7
 const TWILIGHT_AMBIENT_SKY := 0.85
-const SHADOW_MAX_DISTANCE := 160.0
+const SHADOW_MAX_DISTANCE := 100.0
 const NIGHT_SKY_TOP := Color(0.012, 0.02, 0.05)
 const NIGHT_SKY_HORIZON := Color(0.05, 0.06, 0.1)
 const NIGHT_GROUND_BOTTOM := Color(0.02, 0.025, 0.04)
@@ -86,6 +91,12 @@ const LANDMARK_COLORS := [
 	Color(0.18, 0.62, 0.58),
 	Color(0.72, 0.24, 0.34),
 	Color(0.28, 0.3, 0.72),
+	Color(0.55, 0.3, 0.78),
+	Color(0.88, 0.4, 0.62),
+	Color(0.42, 0.72, 0.3),
+	Color(0.9, 0.78, 0.36),
+	Color(0.3, 0.52, 0.88),
+	Color(0.8, 0.45, 0.2),
 ]
 const LANDMARK_MIN_HEIGHT := 38.0
 const LANDMARK_MAX_HEIGHT := 52.0
@@ -96,6 +107,7 @@ const BEACON_RANGE := 34.0
 var spawn_point := Vector3(0.0, 30.0, 0.0)
 var building_count := 0
 var landmark_count := 0
+var _last_landmark_color := Color.BLACK
 
 var is_night := false
 var _mode := Mode.DAY
@@ -418,12 +430,22 @@ func _build_buildings() -> void:
 	var center := Vector3.ZERO
 	var spawn_record := {}
 
-	var landmark_slots := {
-		Vector2i(2, 3): true,
-		Vector2i(12, 4): true,
-		Vector2i(3, 12): true,
-		Vector2i(11, 12): true,
-	}
+	# Landmark towers sit on fixed slots relative to the grid centre, so the
+	# two levers always land a short swing from spawn whatever the city size.
+	var center_idx := int(floor((GRID_SIZE - 1) * 0.5))
+	var landmark_offsets := [
+		Vector2i(-5, -4),
+		Vector2i(5, -3),
+		Vector2i(-4, 5),
+		Vector2i(4, 5),
+		Vector2i(-7, 1),
+		Vector2i(7, 1),
+		Vector2i(1, -7),
+		Vector2i(-1, 7),
+	]
+	var landmark_slots := {}
+	for off in landmark_offsets:
+		landmark_slots[Vector2i(center_idx + off.x, center_idx + off.y)] = true
 
 	for gx in GRID_SIZE:
 		for gz in GRID_SIZE:
@@ -444,7 +466,8 @@ func _build_buildings() -> void:
 			var depth := _rng.randf_range(7.0, 11.0)
 			var rec_idx := _rng.randi() % _facade_records.size()
 			var shade_idx := _rng.randi() % TINT_SHADES.size()
-			var rec := _spawn_building(root, pos, width, depth, height, rec_idx, shade_idx)
+			var shape := _pick_shape(height)
+			var rec := _spawn_building(root, pos, width, depth, height, rec_idx, shade_idx, shape)
 			building_count += 1
 			roof_spots.append(pos + Vector3(0.0, rec["top_y"] + 0.5, 0.0))
 			_building_boxes.append({
@@ -452,21 +475,33 @@ func _build_buildings() -> void:
 				"w": width,
 				"d": depth,
 				"h": height,
+				"shape": shape,
 			})
 			if dist_to_center < SPACING:
 				spawn_record = rec
 
-	for i in landmark_slots.size():
-		var slot: Vector2i = landmark_slots.keys()[i]
+	for i in landmark_offsets.size():
+		var off: Vector2i = landmark_offsets[i]
+		# Same grid formula as ordinary lots: the tower owns its reserved cell
+		# instead of sitting half a cell diagonal from it (which clipped the
+		# three neighbouring buildings).
 		var pos := Vector3(
-			(float(slot.x) - half) * SPACING,
+			(float(center_idx + off.x) - half) * SPACING,
 			0.0,
-			(float(slot.y) - half) * SPACING
+			(float(center_idx + off.y) - half) * SPACING
 		)
+		# The outer ring of towers is taller than the original four, and every
+		# tower draws a random colour from the expanded palette (never the
+		# same colour twice in a row).
 		var height := _rng.randf_range(LANDMARK_MIN_HEIGHT, LANDMARK_MAX_HEIGHT)
+		if i >= 4:
+			height = _rng.randf_range(46.0, 68.0)
 		var width := _rng.randf_range(12.0, 15.0)
 		var depth := _rng.randf_range(12.0, 15.0)
-		var color: Color = LANDMARK_COLORS[i % LANDMARK_COLORS.size()]
+		var color: Color = LANDMARK_COLORS[_rng.randi() % LANDMARK_COLORS.size()]
+		if landmark_count > 0 and color.is_equal_approx(_last_landmark_color):
+			color = LANDMARK_COLORS[(LANDMARK_COLORS.find(_last_landmark_color) + 1) % LANDMARK_COLORS.size()]
+		_last_landmark_color = color
 		var tower := _make_landmark(pos, width, depth, height, color)
 		root.add_child(tower)
 		building_count += 1
@@ -527,6 +562,8 @@ func _tier_plan(w: float, d: float, h: float) -> Array:
 
 
 ## Collision body + merged visual geometry for one regular building.
+## The silhouette is chosen from five shapes; each decomposes into masses
+## (rectangles or a cylinder) that all share the building's facade group.
 func _spawn_building(
 	root: Node3D,
 	pos: Vector3,
@@ -534,7 +571,8 @@ func _spawn_building(
 	depth: float,
 	height: float,
 	rec_idx: int,
-	shade_idx: int
+	shade_idx: int,
+	shape: String
 ) -> Dictionary:
 	var building := Node3D.new()
 	building.name = "Building%03d" % building_count
@@ -548,36 +586,161 @@ func _spawn_building(
 	building.add_child(body)
 
 	var st := _facade_group(rec_idx, shade_idx)
-	var tiers := _tier_plan(width, depth, height)
-	for tier in tiers:
-		var tier_h: float = tier["h1"] - tier["y0"]
-		var shape := CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = Vector3(tier["w"], tier_h, tier["d"])
-		shape.shape = box
-		shape.position = Vector3(0.0, tier["y0"] + tier_h * 0.5, 0.0)
-		body.add_child(shape)
-		_add_facade_sides(
-			st,
-			pos + Vector3(0.0, tier["y0"] + tier_h * 0.5, 0.0),
-			Vector3(tier["w"], tier_h, tier["d"]))
-		if tier["top_face"]:
-			_add_box_top(_roof_st, pos + Vector3(0.0, tier["h1"], 0.0), Vector3(tier["w"], 0.0, tier["d"]))
-		if tier["cornice"]:
+	var masses := _shape_masses(shape, width, depth, height)
+	var top_y := 0.0
+	for i in masses.size():
+		var m: Dictionary = masses[i]
+		var mh: float = float(m["y1"]) - float(m["y0"])
+		var taper := float(m["taper"])
+		var top_w := float(m["w"]) * taper
+		var top_d := float(m["d"]) * taper
+		top_y = maxf(top_y, float(m["y1"]))
+
+		var cs := CollisionShape3D.new()
+		if bool(m["round"]):
+			var cyl := CylinderShape3D.new()
+			cyl.radius = float(m["w"]) * 0.5
+			cyl.height = mh
+			cs.shape = cyl
+		else:
+			var box := BoxShape3D.new()
+			# Average footprint: a tapered wall leans in, so the box splits
+			# the difference between base and cap.
+			box.size = Vector3(
+				float(m["w"]) * (1.0 + taper) * 0.5,
+				mh,
+				float(m["d"]) * (1.0 + taper) * 0.5)
+			cs.shape = box
+		cs.position = Vector3(float(m["ox"]), float(m["y0"]) + mh * 0.5, float(m["oz"]))
+		body.add_child(cs)
+
+		var center := pos + Vector3(float(m["ox"]), float(m["y0"]) + mh * 0.5, float(m["oz"]))
+		if bool(m["round"]):
+			_add_facade_cylinder(st, center, float(m["w"]) * 0.5, mh)
+		elif taper < 1.0:
+			_add_facade_taper(st, center, Vector3(float(m["w"]), mh, float(m["d"])), taper)
+		else:
+			_add_facade_sides(st, center, Vector3(float(m["w"]), mh, float(m["d"])))
+
+		var roof_at := pos + Vector3(float(m["ox"]), float(m["y1"]), float(m["oz"]))
+		if _mass_capped(masses, i):
+			if bool(m["round"]):
+				_append_cylinder(_roof_st, roof_at + Vector3(0.0, 0.22, 0.0), top_w * 0.5 + 0.2, 0.45)
+			else:
+				_add_box_top(_roof_st, roof_at, Vector3(top_w, 0.0, top_d))
+				_append_box(
+					_roof_st,
+					roof_at + Vector3(0.0, 0.22, 0.0),
+					Vector3(top_w + 0.4, 0.45, top_d + 0.4))
+		elif bool(m["round"]):
+			_append_cylinder(_roof_st, roof_at + Vector3(0.0, 0.25, 0.0), top_w * 0.5 + 0.25, 0.5)
+			_add_roof_prop(roof_at + Vector3(0.0, 0.5, 0.0), top_w * 0.7, top_d * 0.7)
+		else:
 			_append_box(
 				_roof_st,
-				pos + Vector3(0.0, tier["h1"] + 0.22, 0.0),
-				Vector3(tier["w"] + 0.4, 0.45, tier["d"] + 0.4))
+				roof_at + Vector3(0.0, 0.25, 0.0),
+				Vector3(top_w + 0.4, 0.5, top_d + 0.4))
+			_append_parapet(roof_at + Vector3(0.0, 0.5, 0.0), top_w + 0.4, top_d + 0.4)
+			_add_roof_prop(roof_at + Vector3(0.0, 0.5, 0.0), top_w, top_d)
 
-	var top: Dictionary = tiers[tiers.size() - 1]
-	_append_box(
-		_roof_st,
-		pos + Vector3(0.0, height + 0.25, 0.0),
-		Vector3(top["w"] + 0.4, 0.5, top["d"] + 0.4))
-	_append_parapet(pos + Vector3(0.0, height + 0.5, 0.0), top["w"] + 0.4, top["d"] + 0.4)
-	_add_roof_prop(pos + Vector3(0.0, height + 0.5, 0.0), top["w"], top["d"])
-	_maybe_roof_marker(pos, height)
-	return {"pos": pos, "top_y": height + 0.5}
+	_maybe_roof_marker(pos, top_y)
+	return {"pos": pos, "top_y": top_y + 0.5}
+
+
+## True when another mass of the same footprint sits directly on top, i.e.
+## this mass is an intermediate setback tier and needs a cornice instead of
+## a full roof.
+func _mass_capped(masses: Array, index: int) -> bool:
+	var m: Dictionary = masses[index]
+	for j in masses.size():
+		if j == index:
+			continue
+		var other: Dictionary = masses[j]
+		if absf(float(other["ox"]) - float(m["ox"])) > 0.01:
+			continue
+		if absf(float(other["oz"]) - float(m["oz"])) > 0.01:
+			continue
+		if float(other["y0"]) >= float(m["y1"]) - 0.01:
+			return true
+	return false
+
+
+func _pick_shape(height: float) -> String:
+	if height < 14.0:
+		return SHAPE_ROUND if _rng.randf() < 0.2 else SHAPE_BOX
+	var roll := _rng.randf()
+	if roll < 0.44:
+		return SHAPE_BOX
+	if roll < 0.63:
+		return SHAPE_PODIUM
+	if roll < 0.79:
+		return SHAPE_LPLAN
+	if roll < 0.90:
+		return SHAPE_TAPER
+	return SHAPE_ROUND
+
+
+## Decompose a shape into masses: offset (ox/oz), footprint, y range, plus
+## `round` (cylinder) and `taper` (top/bottom width ratio).
+func _shape_masses(shape: String, w: float, d: float, h: float) -> Array:
+	match shape:
+		SHAPE_PODIUM:
+			var podium_h := _rng.randf_range(6.0, 10.0)
+			var tower := _tier_plan(
+				w * _rng.randf_range(0.55, 0.7),
+				d * _rng.randf_range(0.55, 0.7),
+				h - podium_h)
+			var podium := [{
+				"ox": 0.0, "oz": 0.0, "w": w, "d": d,
+				"y0": 0.0, "y1": podium_h, "round": false, "taper": 1.0,
+			}]
+			for tier in tower:
+				podium.append({
+					"ox": 0.0, "oz": 0.0, "w": float(tier["w"]), "d": float(tier["d"]),
+					"y0": podium_h + float(tier["y0"]),
+					"y1": podium_h + float(tier["h1"]),
+					"round": false, "taper": 1.0,
+				})
+			return podium
+		SHAPE_LPLAN:
+			var bar := _tier_plan(w, d * 0.62, h)
+			var plan := []
+			for tier in bar:
+				plan.append({
+					"ox": 0.0, "oz": d * -0.19, "w": float(tier["w"]), "d": float(tier["d"]),
+					"y0": float(tier["y0"]), "y1": float(tier["h1"]),
+					"round": false, "taper": 1.0,
+				})
+			# Front-right wing: always shorter than the bar so the two roofs
+			# never sit at the same height and z-fight.
+			plan.append({
+				"ox": w * 0.25, "oz": d * 0.25, "w": w * 0.5, "d": d * 0.5,
+				"y0": 0.0, "y1": h * _rng.randf_range(0.45, 0.7),
+				"round": false, "taper": 1.0,
+			})
+			return plan
+		SHAPE_TAPER:
+			return [{
+				"ox": 0.0, "oz": 0.0, "w": w, "d": d,
+				"y0": 0.0, "y1": h, "round": false,
+				"taper": _rng.randf_range(0.6, 0.84),
+			}]
+		SHAPE_ROUND:
+			var r := minf(w, d) * 0.5
+			return [{
+				"ox": 0.0, "oz": 0.0, "w": r * 2.0, "d": r * 2.0,
+				"y0": 0.0, "y1": h, "round": true, "taper": 1.0,
+			}]
+		_:
+			var tiers := _tier_plan(w, d, h)
+			var box_masses := []
+			for tier in tiers:
+				box_masses.append({
+					"ox": 0.0, "oz": 0.0, "w": float(tier["w"]), "d": float(tier["d"]),
+					"y0": float(tier["y0"]), "y1": float(tier["h1"]),
+					"round": false, "taper": 1.0,
+				})
+			return box_masses
 
 
 func _make_landmark(pos: Vector3, width: float, depth: float, height: float, color: Color) -> Node3D:
@@ -625,12 +788,14 @@ func _make_landmark(pos: Vector3, width: float, depth: float, height: float, col
 	antenna_mat.metallic = 0.6
 	antenna_mat.roughness = 0.35
 	antenna.material_override = antenna_mat
+	antenna.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	antenna.position = Vector3(0.0, height + 0.5 + 2.5, 0.0)
 	building.add_child(antenna)
 
 	var beacon_pos := Vector3(0.0, height + 0.5 + 5.3, 0.0)
 	var beacon := MeshInstance3D.new()
 	beacon.name = "Beacon"
+	beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var beacon_mesh := SphereMesh.new()
 	beacon_mesh.radius = 0.45
 	beacon_mesh.height = 0.9
@@ -642,11 +807,15 @@ func _make_landmark(pos: Vector3, width: float, depth: float, height: float, col
 	beacon.position = beacon_pos
 	building.add_child(beacon)
 
+	# Beacon glow is handled by the emissive mesh; the actual OmniLight is
+	# kept tiny and dim so it does not drive per-fragment lighting cost on
+	# the tower facade when the player is nearby.
 	var light := OmniLight3D.new()
 	light.name = "BeaconLight"
 	light.light_color = color.lightened(0.3)
-	light.light_energy = 2.5
-	light.omni_range = BEACON_RANGE
+	light.light_energy = 0.5
+	light.omni_range = 6.0
+	light.shadow_enabled = false
 	light.position = beacon_pos
 	building.add_child(light)
 
@@ -675,9 +844,8 @@ func _apply_group_material(mat: StandardMaterial3D, rec: Dictionary, shade: floa
 	mat.metallic = 1.0
 	mat.metallic_texture = rec["spec"]
 	mat.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
-	mat.normal_enabled = true
-	mat.normal_texture = rec["normal"]
-	mat.normal_scale = 0.9
+	# Normal maps add a fetch per fragment; disable on mobile to save bandwidth.
+	mat.normal_enabled = false
 
 
 func _commit_merged_meshes(root: Node3D) -> void:
@@ -697,9 +865,11 @@ func _commit_merged_meshes(root: Node3D) -> void:
 	root.add_child(roof)
 	var ac := _mesh_from(_ac_st, _ac_mat)
 	ac.name = "ACUnits"
+	ac.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(ac)
 	var tanks := _mesh_from(_tank_st, _tank_mat)
 	tanks.name = "WaterTanks"
+	tanks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(tanks)
 
 	var marker_mat := StandardMaterial3D.new()
@@ -741,6 +911,81 @@ func _add_facade_sides(st: SurfaceTool, center: Vector3, size: Vector3) -> void:
 		center + Vector3(-hx, -hy, -hz), center + Vector3(-hx, -hy, hz),
 		center + Vector3(-hx, hy, hz), center + Vector3(-hx, hy, -hz),
 		rx, ry, Vector3(-1.0, 0.0, 0.0))
+
+
+## Four side faces of a frustum: the top footprint is `taper` times the base,
+## so the walls lean inward like a setback ziggurat without the steps.
+func _add_facade_taper(st: SurfaceTool, center: Vector3, size: Vector3, taper: float) -> void:
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var tx := hx * taper
+	var tz := hz * taper
+	var rx := maxf(1.0, ceilf(hx * (1.0 + taper) / TILE_W_METERS))
+	var ry := maxf(1.0, ceilf(size.y / TILE_H_METERS))
+	# Slope-adjusted normals: lean the face normal back toward the axis.
+	var n_z := Vector3(0.0, hz - tz, size.y).normalized()
+	_facade_face(st,
+		center + Vector3(-hx, -hy, hz), center + Vector3(hx, -hy, hz),
+		center + Vector3(tx, hy, tz), center + Vector3(-tx, hy, tz),
+		rx, ry, n_z)
+	_facade_face(st,
+		center + Vector3(hx, -hy, -hz), center + Vector3(-hx, -hy, -hz),
+		center + Vector3(-tx, hy, -tz), center + Vector3(tx, hy, -tz),
+		rx, ry, Vector3(0.0, hz - tz, -size.y).normalized())
+	var n_x := Vector3(size.y, hx - tx, 0.0).normalized()
+	_facade_face(st,
+		center + Vector3(hx, -hy, hz), center + Vector3(hx, -hy, -hz),
+		center + Vector3(tx, hy, -tz), center + Vector3(tx, hy, tz),
+		rx, ry, n_x)
+	_facade_face(st,
+		center + Vector3(-hx, -hy, -hz), center + Vector3(-hx, -hy, hz),
+		center + Vector3(-tx, hy, tz), center + Vector3(-tx, hy, -tz),
+		rx, ry, Vector3(-size.y, hx - tx, 0.0).normalized())
+
+
+## Round tower wall: 20 segments with radial (smooth) normals and UVs that
+## keep whole window tiles around the circumference, same as the box walls.
+func _add_facade_cylinder(st: SurfaceTool, center: Vector3, radius: float, height: float) -> void:
+	var segments := 20
+	var rx := maxf(1.0, ceilf(TAU * radius / TILE_W_METERS))
+	var ry := maxf(1.0, ceilf(height / TILE_H_METERS))
+	var hy := height * 0.5
+	for i in segments:
+		var a0 := TAU * float(i) / segments
+		var a1 := TAU * float(i + 1) / segments
+		var n0 := Vector3(cos(a0), 0.0, sin(a0))
+		var n1 := Vector3(cos(a1), 0.0, sin(a1))
+		var p0 := center + Vector3(n0.x * radius, -hy, n0.z * radius)
+		var p1 := center + Vector3(n1.x * radius, -hy, n1.z * radius)
+		var q0 := center + Vector3(n0.x * radius, hy, n0.z * radius)
+		var q1 := center + Vector3(n1.x * radius, hy, n1.z * radius)
+		# Seen from outside the left edge is a1 (angle grows leftwards), so
+		# bl sits on a1 with the smaller u — matching _facade_face's layout.
+		var u_l := rx * (1.0 - a1 / TAU)
+		var u_r := rx * (1.0 - a0 / TAU)
+		_cyl_vertex(st, p1, n1, Vector2(u_l, ry))
+		_cyl_vertex(st, q1, n1, Vector2(u_l, 0.0))
+		_cyl_vertex(st, q0, n0, Vector2(u_r, 0.0))
+		_cyl_vertex(st, p1, n1, Vector2(u_l, ry))
+		_cyl_vertex(st, q0, n0, Vector2(u_r, 0.0))
+		_cyl_vertex(st, p0, n0, Vector2(u_r, ry))
+
+
+func _cyl_vertex(st: SurfaceTool, pos: Vector3, normal: Vector3, uv: Vector2) -> void:
+	st.set_normal(normal)
+	st.set_uv(uv)
+	st.add_vertex(pos)
+
+
+## Solid cylinder slab: roof deck / cornice cap for round towers.
+func _append_cylinder(st: SurfaceTool, center: Vector3, radius: float, height: float) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 20
+	st.append_from(mesh, 0, Transform3D(Basis.IDENTITY, center))
 
 
 ## Corners given as bottom-left, bottom-right, top-right, top-left as seen
@@ -1259,7 +1504,7 @@ func _build_powerups() -> void:
 	var container := Node3D.new()
 	container.name = "PowerUps"
 	add_child(container)
-	var kinds := [PowerUp.LOWGRAV, PowerUp.TURBO]
+	var kinds := PowerUp.KINDS
 	for i in POWERUP_COUNT:
 		if roof_spots.is_empty():
 			break
@@ -1309,13 +1554,15 @@ func _inside_building(p: Vector3) -> bool:
 
 
 func _build_backdrop() -> void:
+	# Radii sit outside the playable grid (GRID_SIZE * SPACING / 2 ≈ 246m)
+	# so the silhouette ring never pokes into the streets.
 	_add_backdrop_boxes(
-		"SkylineNear", 70, 150.0, 195.0,
+		"SkylineNear", 70, 290.0, 370.0,
 		Vector3(7.0, 14.0, 7.0), Vector3(16.0, 48.0, 16.0),
 		Color(0.4, 0.43, 0.5)
 	)
 	_add_backdrop_boxes(
-		"SkylineFar", 90, 240.0, 300.0,
+		"SkylineFar", 90, 440.0, 560.0,
 		Vector3(9.0, 20.0, 9.0), Vector3(20.0, 62.0, 20.0),
 		Color(0.48, 0.51, 0.58)
 	)
@@ -1379,7 +1626,7 @@ func _add_backdrop_mountains() -> void:
 	mm.instance_count = count
 	for i in count:
 		var angle := TAU * float(i) / float(count) + _rng.randf_range(-0.09, 0.09)
-		var r := _rng.randf_range(320.0, 400.0)
+		var r := _rng.randf_range(450.0, 540.0)
 		var w := _rng.randf_range(90.0, 170.0)
 		var h := _rng.randf_range(60.0, 150.0)
 		var pos := Vector3(cos(angle) * r, h * 0.5 - 4.0, sin(angle) * r)

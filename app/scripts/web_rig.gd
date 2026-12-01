@@ -44,6 +44,12 @@ const POWERUP_COLLECT_RADIUS := 1.3
 const LOWGRAV_GRAVITY_SCALE := 0.65
 const TURBO_SPEED_SCALE := 1.6
 const TURBO_REEL_SCALE := 1.5
+const MAGNET_RANGE := 16.0
+const MAGNET_SPEED := 22.0
+const SCORE_MULT_SCALE := 2.0
+const DASH_IMPULSE := 11.0
+const DASH_LIFT := 2.0
+const DASH_COOLDOWN := 1.1
 const HUD_FADE_SECONDS := 12.0
 const MIN_SWING_SECONDS := 0.3
 const SWING_BASE_POINTS := 25.0
@@ -93,6 +99,8 @@ var _velocity := Vector3.ZERO
 var _snap_ready := true
 var _left_jump_was := false
 var _right_respawn_was := false
+var _dash_was := false
+var _dash_cooldown := 0.0
 var _hud_time := 0.0
 var _hint: Label3D
 var _status: Label3D
@@ -558,7 +566,8 @@ func _detach(web: Dictionary, side: String) -> void:
 func _register_swing(speed: float) -> void:
 	_chain += 1
 	_best_chain = maxi(_best_chain, _chain)
-	var points := int(roundf((SWING_BASE_POINTS + speed * SPEED_POINT_SCALE) * _chain_multiplier()))
+	var points := int(roundf(
+		(SWING_BASE_POINTS + speed * SPEED_POINT_SCALE) * _chain_multiplier() * _score_scale()))
 	_score += points
 	_chain_pulse = 1.0
 	if _chain_label != null:
@@ -570,9 +579,14 @@ func _chain_multiplier() -> float:
 	return 1.0 + CHAIN_MULT_STEP * float(_chain)
 
 
+## Score buff: the ×2 powerup multiplies swing points and chain bonuses.
+func _score_scale() -> float:
+	return SCORE_MULT_SCALE if _powerup_times.has(PowerUp.MULT) else 1.0
+
+
 func _bank_chain() -> void:
 	if _chain >= 3:
-		var bonus := CHAIN_BANK_BONUS * _chain
+		var bonus := int(roundf(CHAIN_BANK_BONUS * _chain * _score_scale()))
 		_score += bonus
 		_flash_hint("SWING CHAIN ×%d banked  ·  +%d" % [_chain, bonus])
 	_reset_chain()
@@ -588,6 +602,9 @@ func _reset_chain() -> void:
 func _update_locomotion(delta: float) -> void:
 	if not locomotion_enabled:
 		return
+	var ax_pressed := left_controller.is_button_pressed("ax_button")
+	var dash_edge := ax_pressed and not _dash_was
+	_dash_was = ax_pressed
 	var surface_y := _surface_y_below()
 	var grounded := (
 		surface_y >= 0.0
@@ -603,6 +620,7 @@ func _update_locomotion(delta: float) -> void:
 		_velocity.y -= (_swing_gravity()) * delta
 		_apply_air_steer(delta)
 		_velocity = _velocity.limit_length(_max_speed())
+		_update_air_dash(dash_edge)
 		var prev_y := global_position.y
 		global_position += _velocity * delta
 		_solve_web_constraints(delta)
@@ -737,6 +755,24 @@ func _update_jump() -> void:
 	_left_jump_was = pressed
 
 
+## Air Dash powerup: AX while airborne fires a forward burst with a short
+## cooldown. Runs after the speed clamp so the burst always lands.
+func _update_air_dash(dash_edge: bool) -> void:
+	if not dash_edge or _dash_cooldown > 0.0:
+		return
+	if not _powerup_times.has(PowerUp.DASH):
+		return
+	var forward := -camera.global_transform.basis.z
+	forward.y = 0.0
+	if forward.length_squared() < 0.0001:
+		forward = Vector3.FORWARD
+	_velocity += forward.normalized() * DASH_IMPULSE
+	_velocity.y = maxf(_velocity.y, DASH_LIFT)
+	_dash_cooldown = DASH_COOLDOWN
+	_flash_hint("AIR DASH")
+	_pulse_haptic(right_controller, 0.5)
+
+
 func _swing_gravity() -> float:
 	var base := SWING_GRAVITY if _any_attached() else FLOAT_GRAVITY
 	if _powerup_times.has(PowerUp.LOWGRAV):
@@ -860,7 +896,18 @@ func _update_powerups(delta: float) -> void:
 		_powerup_times[kind] = float(_powerup_times[kind]) - delta
 		if float(_powerup_times[kind]) <= 0.0:
 			_powerup_times.erase(kind)
+	if _dash_cooldown > 0.0:
+		_dash_cooldown = maxf(0.0, _dash_cooldown - delta)
 	var cam := camera.global_position
+	if _powerup_times.has(PowerUp.MAGNET):
+		for node in get_tree().get_nodes_in_group("powerups"):
+			var orb := node as PowerUp
+			if orb == null or not orb.is_available():
+				continue
+			var pull := cam - orb.global_position
+			var dist := pull.length()
+			if dist > 0.05 and dist < MAGNET_RANGE:
+				orb.global_position += pull * (MAGNET_SPEED * delta / dist)
 	for node in get_tree().get_nodes_in_group("powerups"):
 		var pickup := node as PowerUp
 		if pickup == null or not pickup.is_available():
@@ -880,7 +927,7 @@ func _activate_powerup(kind: String) -> void:
 	_powerup_times[kind] = POWERUP_DURATION
 	var color: Color = PowerUp.COLORS[kind]
 	_aura_color = color if _aura_color.is_equal_approx(Color(0.0, 0.0, 0.0)) else _aura_color.lerp(color, 0.5)
-	var label := "Anti-Gravity" if kind == PowerUp.LOWGRAV else "Turbo Swing"
+	var label: String = PowerUp.LABELS.get(kind, "Power Up")
 	_flash_hint("POWER UP — %s" % label)
 	if _buzzer != null and _buzzer.stream != null:
 		_buzzer.play()
@@ -1062,10 +1109,10 @@ func _update_hud(delta: float) -> void:
 	if bool(_webs["R"]["attached"]):
 		sides += "R "
 	var buffs := ""
-	for kind in [PowerUp.LOWGRAV, PowerUp.TURBO]:
+	for kind in PowerUp.KINDS:
 		if _powerup_times.has(kind):
-			var label := "LOW-G" if kind == PowerUp.LOWGRAV else "TURBO"
-			buffs += "  ·  %s %ds" % [label, int(ceil(float(_powerup_times[kind])))]
+			buffs += "  ·  %s %ds" % [
+				PowerUp.SHORT_LABELS[kind], int(ceil(float(_powerup_times[kind])))]
 	var speed := _velocity.length()
 	# Building the status string every frame churns allocations, and each
 	# distinct value regenerates the Label3D glyph mesh — guard both.

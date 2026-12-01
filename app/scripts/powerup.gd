@@ -6,14 +6,39 @@ class_name PowerUp
 
 const LOWGRAV := "lowgrav"
 const TURBO := "turbo"
+const MAGNET := "magnet"
+const MULT := "mult"
+const DASH := "dash"
 const RESPAWN_SECONDS := 25.0
 const SPIN_SPEED := 1.8
 const BOB_AMPLITUDE := 0.25
 const BOB_SPEED := 2.0
 
+## Every kind the city can spawn, in spawn order.
+const KINDS := [LOWGRAV, TURBO, MAGNET, MULT, DASH]
+
 const COLORS := {
 	LOWGRAV: Color(0.3, 0.9, 1.0),
 	TURBO: Color(1.0, 0.55, 0.2),
+	MAGNET: Color(0.85, 0.4, 1.0),
+	MULT: Color(1.0, 0.9, 0.3),
+	DASH: Color(0.5, 1.0, 0.45),
+}
+
+const LABELS := {
+	LOWGRAV: "Anti-Gravity",
+	TURBO: "Turbo Swing",
+	MAGNET: "Orb Magnet",
+	MULT: "Score ×2",
+	DASH: "Air Dash",
+}
+
+const SHORT_LABELS := {
+	LOWGRAV: "LOW-G",
+	TURBO: "TURBO",
+	MAGNET: "MAGNET",
+	MULT: "×2",
+	DASH: "DASH",
 }
 
 var kind := LOWGRAV
