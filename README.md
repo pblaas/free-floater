@@ -26,8 +26,6 @@ momentum as you swing from rooftop to rooftop.
   other toggles **day ↔ twilight** (starry sky with daytime-colored
   buildings, darker twilight lighting, and scattered warm windows as if
   someone is home). Pull again to switch back to day.
-- **Neon nights** — some buildings carry thin green/purple neon corner
-  strips that glow after dark.
 - **Visible hands** — low-poly gloved hands in the web-shoot pose on both
   controllers; cords fire from the palm.
 - **On-headset HUD** — status label (web sides, speed, reel indicator) and a
