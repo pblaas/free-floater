@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://dj7jcxwlw8j0x"]
 
-[ext_resource type="Script" path="res://tests/diag_night_closeup.gd" id="1_diag"]
+[ext_resource type="Script" uid="uid://bsbhgll6qufv2" path="res://tests/diag_night_closeup.gd" id="1_diag"]
 
-[node name="DiagNightCloseup" type="Node"]
+[node name="DiagNightCloseup" type="Node" unique_id=2134954107]
 script = ExtResource("1_diag")

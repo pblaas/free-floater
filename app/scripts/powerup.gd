@@ -106,10 +106,15 @@ func collect() -> void:
 func _respawn() -> void:
 	var city := _find_city()
 	if city != null:
+		var player := _find_player()
 		if spot_kind == "air":
-			global_position = city.random_air_spot()
+			global_position = (
+				city.air_spot_near(player.global_position)
+				if player != null else city.random_air_spot())
 		else:
-			global_position = city.random_roof_spot()
+			global_position = (
+				city.roof_spot_near(player.global_position)
+				if player != null else city.random_roof_spot())
 	_phase = fmod(global_position.x + global_position.z, TAU)
 	collected = false
 	visible = true
@@ -121,3 +126,13 @@ func _find_city() -> Node:
 	while node != null and not (node is CityBuilder):
 		node = node.get_parent()
 	return node
+
+
+func _find_player() -> Node3D:
+	var node := get_parent()
+	while node != null:
+		var rig := node.find_child("XROrigin3D", true) as Node3D
+		if rig != null:
+			return rig
+		node = node.get_parent()
+	return null

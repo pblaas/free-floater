@@ -39,6 +39,8 @@ const SHAPE_TAPER := "taper"
 const SHAPE_ROUND := "round"
 const POWERUP_COUNT := 24
 const AIR_POWERUP_COUNT := 16
+const SPOT_BIAS_RADIUS := 60.0
+const SPOT_BIAS_MIN_RADIUS := 8.0
 const NIGHT_LIT_EXTRA := 0.08
 const NIGHT_SUN_ENERGY := 0.14
 const DAY_SUN_ENERGY := 1.1
@@ -1541,6 +1543,37 @@ func random_air_spot() -> Vector3:
 		if not _inside_building(p):
 			return p
 	return Vector3(0.0, 30.0, 0.0)
+
+
+func roof_spot_near(from: Vector3) -> Vector3:
+	if roof_spots.is_empty():
+		return Vector3.ZERO
+	var best := roof_spots[0]
+	var best_dist := best.distance_squared_to(from)
+	for spot in roof_spots:
+		var d := spot.distance_squared_to(from)
+		if d < best_dist:
+			best_dist = d
+			best = spot
+	return best + Vector3(0.0, 1.1, 0.0)
+
+
+func air_spot_near(from: Vector3) -> Vector3:
+	for attempt in 24:
+		var dir := Vector3(
+			_rng.randf() * 2.0 - 1.0,
+			_rng.randf() * 2.0 - 1.0,
+			_rng.randf() * 2.0 - 1.0
+		)
+		if dir.length_squared() < 0.0001:
+			continue
+		var p := from + dir.normalized() * _rng.randf_range(SPOT_BIAS_MIN_RADIUS, SPOT_BIAS_RADIUS)
+		p.y = clampf(p.y, 14.0, 44.0)
+		if p.length() < SPACING * 1.2:
+			continue
+		if not _inside_building(p):
+			return p
+	return random_air_spot()
 
 
 func _inside_building(p: Vector3) -> bool:

@@ -1,7 +1,7 @@
 # Free Floater
 
 A Spider-Man-style web-swinging VR experience for the **Steam Frame**, built
-with **Godot 4.7.2 + OpenXR** as a self-contained native **Linux ARM64** app —
+with **Godot 4.8 + OpenXR** as a self-contained native **Linux ARM64** app —
 no PC streaming required.
 
 Hold a trigger to shoot a web cord at a building; the cord tethers you as a
@@ -56,8 +56,8 @@ build/                     Export output (git-ignored)
 
 ## Requirements
 
-- Godot **4.7.2 stable** on `PATH` (`godot --version`)
-- Linux export templates for `4.7.2.stable` (arm64) under
+- Godot **4.8 stable** on `PATH` (`godot --version`)
+- Linux export templates for `4.8.stable` (arm64) under
   `~/.local/share/godot/export_templates/`
 
 ## Build & test

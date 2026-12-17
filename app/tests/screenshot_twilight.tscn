@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://bojd2pownv1vw"]
 
-[ext_resource type="Script" path="res://tests/screenshot_twilight.gd" id="1_twilight"]
+[ext_resource type="Script" uid="uid://l57jwyyndusr" path="res://tests/screenshot_twilight.gd" id="1_twilight"]
 
-[node name="ScreenshotTwilight" type="Node"]
+[node name="ScreenshotTwilight" type="Node" unique_id=1677311893]
 script = ExtResource("1_twilight")

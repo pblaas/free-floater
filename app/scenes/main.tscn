@@ -1,24 +1,24 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene format=3 uid="uid://bfuuj6sgy064g"]
 
-[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
-[ext_resource type="Script" path="res://scripts/city_builder.gd" id="2_city"]
-[ext_resource type="Script" path="res://scripts/web_rig.gd" id="3_rig"]
+[ext_resource type="Script" uid="uid://bxhcrfiwipxhb" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://cxoimw1jbthrk" path="res://scripts/city_builder.gd" id="2_city"]
+[ext_resource type="Script" uid="uid://b4ugqmeaklorn" path="res://scripts/web_rig.gd" id="3_rig"]
 
-[node name="Main" type="Node3D"]
+[node name="Main" type="Node3D" unique_id=408591709]
 script = ExtResource("1_main")
 
-[node name="City" type="Node3D" parent="."]
+[node name="City" type="Node3D" parent="." unique_id=1267978799]
 script = ExtResource("2_city")
 
-[node name="XROrigin3D" type="XROrigin3D" parent="."]
+[node name="XROrigin3D" type="XROrigin3D" parent="." unique_id=1743841079]
 script = ExtResource("3_rig")
 
-[node name="XRCamera3D" type="XRCamera3D" parent="XROrigin3D"]
+[node name="XRCamera3D" type="XRCamera3D" parent="XROrigin3D" unique_id=1386809231]
 
-[node name="LeftController" type="XRController3D" parent="XROrigin3D"]
+[node name="LeftController" type="XRController3D" parent="XROrigin3D" unique_id=1998569367]
 tracker = &"left_hand"
-pose = "aim"
+pose = &"aim"
 
-[node name="RightController" type="XRController3D" parent="XROrigin3D"]
+[node name="RightController" type="XRController3D" parent="XROrigin3D" unique_id=1531171926]
 tracker = &"right_hand"
-pose = "aim"
+pose = &"aim"

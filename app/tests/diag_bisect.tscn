@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://cuf3rxc5ema5s"]
 
-[ext_resource type="Script" path="res://tests/diag_bisect.gd" id="1_diag"]
+[ext_resource type="Script" uid="uid://fsbh31t2prb2" path="res://tests/diag_bisect.gd" id="1_diag"]
 
-[node name="DiagBisect" type="Node"]
+[node name="DiagBisect" type="Node" unique_id=826465530]
 script = ExtResource("1_diag")

@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if ! command -v godot >/dev/null; then
-	echo "godot not on PATH (need Godot 4.7.2)" >&2
+	echo "godot not on PATH (need Godot 4.8)" >&2
 	exit 1
 fi
 

@@ -13,6 +13,7 @@ func _init() -> void:
 	await _test_city_generation()
 	await _test_web_rig_scene()
 	await _test_scoring()
+	await _test_new_mechanics()
 	await _test_day_night()
 	await _test_main_scene()
 	await _test_build_version()
@@ -225,6 +226,33 @@ func _test_web_rig_scene() -> void:
 	check(rig._velocity == after_dash, "dash needs the powerup to fire")
 	rig._dash_cooldown = 0.0
 	rig._velocity = Vector3.ZERO
+	var head := rig.camera.global_position
+	rig._webs["L"]["attached"] = true
+	rig._webs["L"]["anchor"] = head + Vector3(0.0, 10.0, 0.0)
+	rig._webs["L"]["rope_length"] = 10.0
+	rig._solve_web_constraints(0.1)
+	var single_pull := rig._velocity.length()
+	check(is_equal_approx(single_pull, WebRigScript.WEB_PULL_ACCEL * 0.1), "single web pulls at the configured accel")
+	rig._velocity = Vector3.ZERO
+	rig._webs["R"]["attached"] = true
+	rig._webs["R"]["anchor"] = head + Vector3(0.0, 10.0, 0.0)
+	rig._webs["R"]["rope_length"] = 10.0
+	check(rig._both_attached(), "trapeze state detected with both webs")
+	rig._solve_web_constraints(0.1)
+	var double_pull := rig._velocity.length()
+	check(
+		is_equal_approx(double_pull, 2.0 * single_pull * WebRigScript.TRAPEZE_PULL_SCALE),
+		"trapeze pull stacks both webs with the bonus scale (%.2f vs %.2f)" % [single_pull, double_pull]
+	)
+	rig._webs["L"]["attached"] = false
+	rig._webs["R"]["attached"] = false
+	rig._velocity = Vector3.ZERO
+	rig._coyote_timer = WebRigScript.COYOTE_SECONDS
+	check(rig._update_coyote_jump(true), "coyote jump fires just after leaving the ground")
+	check(rig._velocity.y == WebRigScript.JUMP_UP, "coyote jump launches upward")
+	check(rig._coyote_timer == 0.0, "coyote window is consumed by the jump")
+	check(not rig._update_coyote_jump(true), "no second jump from the same press")
+	rig._velocity = Vector3.ZERO
 	var orbs := rig.get_tree().get_nodes_in_group("powerups")
 	check(orbs.size() > 0, "powerups present in the main scene (%d)" % orbs.size())
 	if not orbs.is_empty():
@@ -288,6 +316,73 @@ func _test_scoring() -> void:
 	check(score._score_scale() == 1.0, "score scale returns to ×1 without the buff")
 	check(WebRigScript.MAGNET_RANGE > WebRigScript.POWERUP_COLLECT_RADIUS, "magnet reaches past collect radius")
 	check(WebRigScript.DASH_IMPULSE > 0.0, "air dash has an impulse")
+	score.free()
+
+
+func _test_new_mechanics() -> void:
+	print("new mechanics")
+	check(WebRigScript.PERFECT_RELEASE_MIN_SPEED > 0.0, "perfect release threshold configured")
+	check(WebRigScript.CATCH_MOTION_MIN_SPEED > 0.0, "catch motion threshold configured")
+	check(WebRigScript.ALTITUDE_POINT_SCALE > 0.0, "altitude point scale configured")
+	check(WebRigScript.TRAPEZE_PULL_SCALE > 1.0, "trapeze pull boosts double-web swing")
+	check(WebRigScript.MISS_HAPTIC_STRENGTH > 0.0, "miss haptic configured")
+	check(WebRigScript.COYOTE_SECONDS > 0.0, "coyote window configured")
+	check(WebRigScript.POWERUP_STACK_CAP >= 1.0, "powerup stack cap configured")
+	check(
+		WebRigScript.MAGNET_COLLECT_RADIUS >= WebRigScript.POWERUP_COLLECT_RADIUS,
+		"magnet widens the collect radius"
+	)
+	check(WebRigScript.AIM_DOT_PROXIMITY_SCALE > 0.0, "aim dot proximity scale configured")
+	var score := WebRigScript.new()
+	check(score._perfect_release(0.5, 12.0, 1.0), "fast flat release counts as perfect")
+	check(not score._perfect_release(0.5, 4.0, 0.1), "slow release is not perfect")
+	check(not score._perfect_release(0.5, 12.0, 9.0), "steep release is not perfect")
+	check(not score._perfect_release(0.1, 12.0, 0.0), "short hold is not perfect")
+	check(score._catch_points(Vector3.ZERO, Vector3(0.0, 10.0, 0.0)) == 0, "standing still earns no catch bonus")
+	check(score._catch_points(Vector3(0.0, -10.0, 0.0), Vector3(0.0, 10.0, 0.0)) == 0, "moving away earns no catch bonus")
+	check(
+		score._catch_points(Vector3(0.0, 10.0, 0.0), Vector3(0.0, 10.0, 0.0)) == WebRigScript.CATCH_BONUS,
+		"swinging toward the anchor earns a catch bonus"
+	)
+	check(score._catch_points(Vector3(10.0, 0.0, 0.0), Vector3.ZERO) == 0, "zero-length anchor direction is safe")
+	score._powerup_times[PowerUp.MULT] = 10.0
+	check(
+		score._catch_points(Vector3(0.0, 10.0, 0.0), Vector3(0.0, 10.0, 0.0))
+			== WebRigScript.CATCH_BONUS * WebRigScript.SCORE_MULT_SCALE,
+		"×2 powerup doubles the catch bonus"
+	)
+	score._powerup_times.erase(PowerUp.MULT)
+	score._reset_chain()
+	score._score = 0
+	score.position = Vector3(0.0, 0.0, 0.0)
+	score._register_swing(10.0)
+	var ground_points := score._score
+	score._reset_chain()
+	score._score = 0
+	score.position = Vector3(0.0, 40.0, 0.0)
+	score._register_swing(10.0)
+	check(
+		score._score == ground_points
+			+ int(roundf(40.0 * WebRigScript.ALTITUDE_POINT_SCALE * score._chain_multiplier())),
+		"altitude adds chain-scaled swing points (%d vs %d)" % [ground_points, score._score]
+	)
+	score.position = Vector3(0.0, 0.0, 0.0)
+	score._reset_chain()
+	score._score = 0
+	score._register_swing(10.0)
+	score._register_swing(10.0, true)
+	check(score._chain == 1, "re-attaching the same anchor does not extend the chain")
+	score._activate_powerup(PowerUp.DASH)
+	check(
+		score._powerup_times[PowerUp.DASH] == WebRigScript.POWERUP_DURATION,
+		"first pickup sets the full duration"
+	)
+	score._activate_powerup(PowerUp.DASH)
+	check(
+		score._powerup_times[PowerUp.DASH] == WebRigScript.POWERUP_DURATION * WebRigScript.POWERUP_STACK_CAP,
+		"repeat pickup stacks to the duration cap"
+	)
+	score._powerup_times.erase(PowerUp.DASH)
 	score.free()
 
 

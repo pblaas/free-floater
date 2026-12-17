@@ -56,6 +56,18 @@ const SWING_BASE_POINTS := 25.0
 const SPEED_POINT_SCALE := 2.0
 const CHAIN_MULT_STEP := 0.1
 const CHAIN_BANK_BONUS := 50
+const PERFECT_RELEASE_MIN_SPEED := 10.0
+const PERFECT_RELEASE_FLATNESS := 0.35
+const PERFECT_RELEASE_BONUS := 15.0
+const CATCH_MOTION_MIN_SPEED := 6.0
+const CATCH_BONUS := 10.0
+const ALTITUDE_POINT_SCALE := 0.5
+const TRAPEZE_PULL_SCALE := 1.25
+const MISS_HAPTIC_STRENGTH := 0.25
+const COYOTE_SECONDS := 0.15
+const POWERUP_STACK_CAP := 2.0
+const MAGNET_COLLECT_RADIUS := 2.5
+const AIM_DOT_PROXIMITY_SCALE := 0.6
 const MASK_VIGNETTE_SIZE := 3.0
 const MASK_VIGNETTE_DEPTH := 1.1
 const MUSIC_TRACKS := [
@@ -97,8 +109,9 @@ var locomotion_enabled := true
 
 var _velocity := Vector3.ZERO
 var _snap_ready := true
-var _left_jump_was := false
 var _right_respawn_was := false
+var _coyote_timer := 0.0
+var _last_anchor_collider: Node
 var _dash_was := false
 var _dash_cooldown := 0.0
 var _hud_time := 0.0
@@ -529,6 +542,7 @@ func _try_attach(web: Dictionary, side: String) -> void:
 	var hit := space.intersect_ray(query)
 	if hit.is_empty():
 		_flash_hint("no attach point — aim at a building")
+		_pulse_haptic(hand, MISS_HAPTIC_STRENGTH)
 		return
 	var collider := hit["collider"] as Node
 	if collider != null and collider.is_in_group("day_switch"):
@@ -544,6 +558,17 @@ func _try_attach(web: Dictionary, side: String) -> void:
 	web["attach_time"] = float(Time.get_ticks_msec()) * 0.001
 	var head := camera.global_position
 	web["rope_length"] = maxf(head.distance_to(hit["position"] as Vector3), MIN_ROPE)
+	var repeated := collider != null and collider == _last_anchor_collider
+	_last_anchor_collider = collider
+	web["repeat_attach"] = repeated
+	var catch_points := _catch_points(_velocity, (hit["position"] as Vector3) - head)
+	if catch_points > 0:
+		_score += catch_points
+		_flash_hint("CATCH · +%d" % catch_points)
+	elif repeated:
+		_flash_hint("SAME ANCHOR — chain holds")
+	elif _both_attached():
+		_flash_hint("TRAPEZE — both webs hold")
 	_pulse_haptic(hand, 0.8)
 	web_attached.emit(side, hit["position"] as Vector3)
 
@@ -557,22 +582,38 @@ func _detach(web: Dictionary, side: String) -> void:
 	if cord != null:
 		cord.visible = false
 	var hand := web["hand"] as XRController3D
-	_pulse_haptic(hand, 0.3)
+	var speed := _velocity.length()
+	var repeated := bool(web.get("repeat_attach", false))
 	if held_for >= MIN_SWING_SECONDS:
-		_register_swing(_velocity.length())
+		if _perfect_release(held_for, speed, _velocity.y):
+			var bonus := int(roundf(PERFECT_RELEASE_BONUS * _chain_multiplier() * _score_scale()))
+			_score += bonus
+			_flash_hint("PERFECT RELEASE · +%d" % bonus)
+			_pulse_haptic(hand, 0.5)
+		else:
+			_pulse_haptic(hand, 0.3)
+		_register_swing(speed, repeated)
+	else:
+		_pulse_haptic(hand, 0.3)
 	web_detached.emit(side, _velocity)
 
 
-func _register_swing(speed: float) -> void:
-	_chain += 1
+func _register_swing(speed: float, repeated: bool = false) -> void:
+	if not repeated:
+		_chain += 1
 	_best_chain = maxi(_best_chain, _chain)
 	var points := int(roundf(
-		(SWING_BASE_POINTS + speed * SPEED_POINT_SCALE) * _chain_multiplier() * _score_scale()))
+		(SWING_BASE_POINTS + speed * SPEED_POINT_SCALE + _altitude() * ALTITUDE_POINT_SCALE)
+		* _chain_multiplier() * _score_scale()))
 	_score += points
 	_chain_pulse = 1.0
 	if _chain_label != null:
 		_chain_label.text = "×%d SWING CHAIN  ·  ×%.1f" % [_chain, _chain_multiplier()]
 		_chain_label.visible = true
+
+
+func _altitude() -> float:
+	return global_position.y if is_inside_tree() else position.y
 
 
 func _chain_multiplier() -> float:
@@ -599,11 +640,37 @@ func _reset_chain() -> void:
 		_chain_label.visible = false
 
 
+func _update_respawn() -> void:
+	var pressed := right_controller.is_button_pressed("ax_button")
+	if pressed and not _right_respawn_was:
+		respawn()
+		_flash_hint("RESPAWN")
+	_right_respawn_was = pressed
+
+
+func _catch_points(velocity: Vector3, to_anchor: Vector3) -> int:
+	var dist := to_anchor.length()
+	if dist < 0.0001:
+		return 0
+	if velocity.dot(to_anchor / dist) < CATCH_MOTION_MIN_SPEED:
+		return 0
+	return int(roundf(CATCH_BONUS * _score_scale()))
+
+
+func _perfect_release(held_for: float, speed: float, vertical: float) -> bool:
+	return (
+		held_for >= MIN_SWING_SECONDS
+		and speed >= PERFECT_RELEASE_MIN_SPEED
+		and absf(vertical) <= speed * PERFECT_RELEASE_FLATNESS
+	)
+
+
 func _update_locomotion(delta: float) -> void:
+	_update_respawn()
 	if not locomotion_enabled:
 		return
 	var ax_pressed := left_controller.is_button_pressed("ax_button")
-	var dash_edge := ax_pressed and not _dash_was
+	var ax_edge := ax_pressed and not _dash_was
 	_dash_was = ax_pressed
 	var surface_y := _surface_y_below()
 	var grounded := (
@@ -615,12 +682,16 @@ func _update_locomotion(delta: float) -> void:
 		_apply_ground_friction(delta)
 		_update_walk(delta)
 		_update_snap_turn()
-		_update_jump()
+		_coyote_timer = COYOTE_SECONDS
+		_update_coyote_jump(ax_edge)
 	else:
+		_coyote_timer = maxf(0.0, _coyote_timer - delta)
+		if _update_coyote_jump(ax_edge):
+			ax_edge = false
 		_velocity.y -= (_swing_gravity()) * delta
 		_apply_air_steer(delta)
 		_velocity = _velocity.limit_length(_max_speed())
-		_update_air_dash(dash_edge)
+		_update_air_dash(ax_edge)
 		var prev_y := global_position.y
 		global_position += _velocity * delta
 		_solve_web_constraints(delta)
@@ -743,24 +814,33 @@ func _rotate_rig(angle: float) -> void:
 	global_rotate(Vector3.UP, angle)
 
 
-func _update_jump() -> void:
-	var pressed := left_controller.is_button_pressed("ax_button")
-	if pressed and not _left_jump_was:
-		_velocity.y = JUMP_UP
-		var forward := -camera.global_transform.basis.z
-		forward.y = 0.0
-		if forward.length_squared() > 0.0001:
-			_velocity += forward.normalized() * JUMP_FORWARD
-		_pulse_haptic(left_controller, 0.4)
-	_left_jump_was = pressed
+func _jump() -> void:
+	_velocity.y = JUMP_UP
+	var forward := -camera.global_transform.basis.z
+	forward.y = 0.0
+	if forward.length_squared() > 0.0001:
+		_velocity += forward.normalized() * JUMP_FORWARD
+	_pulse_haptic(left_controller, 0.4)
+
+
+func _update_coyote_jump(ax_edge: bool) -> bool:
+	if not ax_edge or _coyote_timer <= 0.0 or _any_attached():
+		return false
+	_coyote_timer = 0.0
+	_jump()
+	return true
 
 
 ## Air Dash powerup: AX while airborne fires a forward burst with a short
 ## cooldown. Runs after the speed clamp so the burst always lands.
 func _update_air_dash(dash_edge: bool) -> void:
-	if not dash_edge or _dash_cooldown > 0.0:
+	if not dash_edge:
 		return
 	if not _powerup_times.has(PowerUp.DASH):
+		return
+	if _dash_cooldown > 0.0:
+		_flash_hint("DASH COOLING")
+		_pulse_haptic(right_controller, 0.2)
 		return
 	var forward := -camera.global_transform.basis.z
 	forward.y = 0.0
@@ -908,11 +988,14 @@ func _update_powerups(delta: float) -> void:
 			var dist := pull.length()
 			if dist > 0.05 and dist < MAGNET_RANGE:
 				orb.global_position += pull * (MAGNET_SPEED * delta / dist)
+	var collect_radius := (
+		MAGNET_COLLECT_RADIUS if _powerup_times.has(PowerUp.MAGNET)
+		else POWERUP_COLLECT_RADIUS)
 	for node in get_tree().get_nodes_in_group("powerups"):
 		var pickup := node as PowerUp
 		if pickup == null or not pickup.is_available():
 			continue
-		if pickup.global_position.distance_to(cam) <= POWERUP_COLLECT_RADIUS:
+		if pickup.global_position.distance_to(cam) <= collect_radius:
 			pickup.collect()
 			_activate_powerup(pickup.kind)
 	if _powerup_times.is_empty() or _aura == null:
@@ -924,7 +1007,9 @@ func _update_powerups(delta: float) -> void:
 
 
 func _activate_powerup(kind: String) -> void:
-	_powerup_times[kind] = POWERUP_DURATION
+	_powerup_times[kind] = minf(
+		POWERUP_DURATION * POWERUP_STACK_CAP,
+		float(_powerup_times.get(kind, 0.0)) + POWERUP_DURATION)
 	var color: Color = PowerUp.COLORS[kind]
 	_aura_color = color if _aura_color.is_equal_approx(Color(0.0, 0.0, 0.0)) else _aura_color.lerp(color, 0.5)
 	var label: String = PowerUp.LABELS.get(kind, "Power Up")
@@ -939,6 +1024,10 @@ func _any_attached() -> bool:
 	return bool(_webs["L"]["attached"]) or bool(_webs["R"]["attached"])
 
 
+func _both_attached() -> bool:
+	return bool(_webs["L"]["attached"]) and bool(_webs["R"]["attached"])
+
+
 func _solve_web_constraints(delta: float) -> void:
 	for side in ["L", "R"]:
 		var web: Dictionary = _webs[side]
@@ -948,7 +1037,8 @@ func _solve_web_constraints(delta: float) -> void:
 		var to_anchor := (web["anchor"] as Vector3) - head
 		var dist := to_anchor.length()
 		if dist > 0.5:
-			_velocity += (to_anchor / dist) * WEB_PULL_ACCEL * delta
+			var pull_scale := TRAPEZE_PULL_SCALE if _both_attached() else 1.0
+			_velocity += (to_anchor / dist) * WEB_PULL_ACCEL * pull_scale * delta
 		var solved := solve_rope(
 			head,
 			_velocity,
@@ -1012,7 +1102,10 @@ func _update_aim_dot(web: Dictionary) -> void:
 			dot.scale = Vector3.ONE * AIM_DOT_SWITCH_SCALE
 			mat.albedo_color = AIM_DOT_SWITCH_COLOR
 		else:
-			dot.scale = Vector3.ONE
+			var proximity := clampf(
+				1.0 + (WEB_REACH - from.distance_to(point)) / WEB_REACH * AIM_DOT_PROXIMITY_SCALE,
+				1.0, 1.0 + AIM_DOT_PROXIMITY_SCALE)
+			dot.scale = Vector3.ONE * proximity
 			mat.albedo_color = Color(base.r, base.g, base.b, 0.8)
 	else:
 		dot.visible = false
@@ -1084,6 +1177,8 @@ func respawn() -> void:
 	_velocity = Vector3.ZERO
 	global_position = spawn_point
 	_reset_chain()
+	_last_anchor_collider = null
+	_coyote_timer = 0.0
 
 
 func _update_hud(delta: float) -> void:
